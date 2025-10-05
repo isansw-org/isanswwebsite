@@ -1,4 +1,4 @@
-import env from "../utils/env";
+// lib/email/mailer.ts
 import { getEmailTemplate, EmailTemplates } from "./templating";
 
 type NodemailerTransportParams = {
@@ -8,30 +8,23 @@ type NodemailerTransportParams = {
   html: string;
 };
 
-/**
- * Gets the SMTP configuration for the email transporter.
- *
- * @returns An object containing the SMTP configuration.
- */
-export const getSmtpConfig = () => ({
-  host: env.SMTP_HOST,
-  port: env.SMTP_PORT,
-  auth: {
-    user: env.SMTP_USERNAME,
-    pass: env.SMTP_PASSWORD,
-  },
-});
+export const getSmtpConfig = () => {
+  const host = process.env.SMTP_HOST;
+  const port = Number(process.env.SMTP_PORT ?? 587);
+  const user = process.env.SMTP_USERNAME ?? process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASSWORD ?? process.env.SMTP_PASS;
 
-/**
- * Creates an email object for sending.
- *
- * @param params - An object containing the email parameters.
- *   - `to` - The recipient's email address.
- *   - `subject` - The email subject.
- *   - `template` - The name of the email template to use.
- *   - `context` - An object containing data to be used to render the email template.
- * @returns An object representing the email to be sent, containing `from`, `to`, `subject`, and `html`.
- */
+  if (process.env.NODE_ENV === "production") {
+    if (!host || !user || !pass) throw new Error("Missing SMTP config");
+  }
+  return {
+    host: host ?? "localhost",
+    port,
+    secure: port === 465,
+    auth: user && pass ? { user, pass } : undefined,
+  };
+};
+
 export const createEmail = async ({
   to,
   subject,
@@ -43,30 +36,30 @@ export const createEmail = async ({
   template: EmailTemplates;
   context: Record<string, string>;
 }): Promise<NodemailerTransportParams> => {
-  const emailHtml = await getEmailTemplate(template, context);
-
-  return {
-    from: env.EMAIL_SENDER_ADDRESS,
-    to: to,
-    subject: subject,
-    html: emailHtml,
-  };
+  const html = await getEmailTemplate(template, context);
+  const from =
+    process.env.EMAIL_SENDER_ADDRESS ??
+    (process.env.NODE_ENV === "production"
+      ? (() => {
+          throw new Error("EMAIL_SENDER_ADDRESS not set");
+        })()
+      : "ISANSW <no-reply@isansw.org>");
+  return { from, to, subject, html };
 };
 
 export const sendEmail = async (email: NodemailerTransportParams) => {
-  const response = await fetch(`${env.APP_ORIGIN}/api/emails`, {
+  const origin =
+    process.env.APP_ORIGIN ??
+    (process.env.NODE_ENV === "production"
+      ? (() => {
+          throw new Error("APP_ORIGIN not set");
+        })()
+      : "http://localhost:3000");
+  const res = await fetch(`${origin}/api/emails`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(email),
   });
-
-  const responsePayload: { success: boolean; message: string } =
-    await response.json();
-
-  return {
-    requestMade: response.ok,
-    responsePayload: responsePayload,
-  };
+  const payload: { success: boolean; message: string } = await res.json();
+  return { requestMade: res.ok, responsePayload: payload };
 };
